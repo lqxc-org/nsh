@@ -548,6 +548,34 @@ impl JsValue for super::ImageSrc {
 
     fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
         use crate::js::host::{HostCx, HostValue};
+        if value.kind() == JsKind::Object {
+            let rgba_val = value.field("rgba")?;
+            if !rgba_val.get().is_nullish() {
+                let bytes = Vec::<u8>::from_js(rgba_val.get())?;
+                let w: u32 = field_of(value, "width")?;
+                let h: u32 = field_of(value, "height")?;
+                let expected = u64::from(w) * u64::from(h) * 4;
+                if w == 0 || h == 0 || bytes.len() as u64 != expected {
+                    return Err(value.expected("a valid { width, height, rgba } pixel buffer"));
+                }
+                let cache_key = value.field("cacheKey")?;
+                let uri = if cache_key.get().is_nullish() {
+                    crate::image::rgba_key()
+                } else {
+                    String::from_js(cache_key.get())?
+                };
+                return Ok(Self {
+                    uri: if uri.is_empty() {
+                        crate::image::rgba_key().into()
+                    } else {
+                        uri.into()
+                    },
+                    size: Some((w as f32, h as f32)),
+                    scales: crate::ImageScales::NONE,
+                    data: Some(crate::ImageData::from_rgba(w, h, bytes)),
+                });
+            }
+        }
         // A source is a string or a small object, decoded when the prop is
         // set: through JSON, `<Image>`'s decoder reads it as it reads a
         // host prop.
@@ -570,11 +598,22 @@ impl JsValue for super::ImageSrc {
                 })
             }
             None if json.as_str() == Some("") => Ok("".into()),
-            None => Err(value.expected("a URL or an imported image")),
+            None => Err(value.expected("a URL, an imported image, or an RgbaImageSource")),
         }
     }
 
     fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        if let Some((w, h, pixels)) = self.data.as_ref().and_then(|d| d.rgba()) {
+            let owned = JsOwned::new(host, host.new_object()?);
+            let object = owned.get().raw();
+            host.set_field(object, "width", w.to_js(host)?.into_raw())?;
+            host.set_field(object, "height", h.to_js(host)?.into_raw())?;
+            host.set_field(object, "rgba", host.new_bytes(pixels)?)?;
+            if !self.uri.is_empty() {
+                host.set_field(object, "cacheKey", self.uri.to_js(host)?.into_raw())?;
+            }
+            return Ok(owned);
+        }
         if self.size.is_none() && self.scales.is_empty() {
             return self.uri.to_js(host);
         }
@@ -616,6 +655,40 @@ impl JsValue for crate::geometry::Bounds<crate::geometry::Points> {
         let object = owned.get().raw();
         host.set_field(object, "origin", self.origin.to_js(host)?.into_raw())?;
         host.set_field(object, "size", self.size.to_js(host)?.into_raw())?;
+        Ok(owned)
+    }
+}
+
+/// Pointer position, click count, and modifier keys of a press: TS's
+/// `PressEvent` (`{ position, pagePosition, modifiers, clickCount }`).
+impl JsValue for crate::PressEvent {
+    fn ts_type(_types: &mut TsTypes) -> String {
+        "PressEvent".into()
+    }
+
+    fn from_js(value: JsIn<'_>) -> Result<Self, PropError> {
+        if value.kind() != JsKind::Object {
+            return Err(value.expected("a PressEvent object"));
+        }
+        Ok(Self {
+            position: field_of(value, "position").unwrap_or_default(),
+            page_position: field_of(value, "pagePosition").unwrap_or_default(),
+            modifiers: field_of(value, "modifiers").unwrap_or_default(),
+            clicks: field_of(value, "clickCount").unwrap_or(0),
+        })
+    }
+
+    fn to_js<'a>(&self, host: &'a dyn JsHost) -> Result<JsOwned<'a>, PropError> {
+        let owned = JsOwned::new(host, host.new_object()?);
+        let object = owned.get().raw();
+        host.set_field(object, "position", self.position.to_js(host)?.into_raw())?;
+        host.set_field(
+            object,
+            "pagePosition",
+            self.page_position.to_js(host)?.into_raw(),
+        )?;
+        host.set_field(object, "modifiers", self.modifiers.to_js(host)?.into_raw())?;
+        host.set_field(object, "clickCount", self.clicks.to_js(host)?.into_raw())?;
         Ok(owned)
     }
 }

@@ -1143,7 +1143,8 @@ pub unsafe extern "C" fn nsh_data(
 }
 
 /// Starts `app` in the page's surface.
-fn run(app: App, width: f32, height: f32, environment: Environment, limits: Limits) -> f64 {
+fn run(app: App, width: f32, height: f32, mut environment: Environment, limits: Limits) -> f64 {
+    environment.file_requests = true;
     // Whatever ran before defined classes for views this app does not have.
     encode::forget_classes();
     let storage =
@@ -1581,14 +1582,11 @@ fn flush() {
                             && app.inline_images.register(source)
                         {
                             match data.rgba() {
-                                // An `<img>` shows files only: a pixel
-                                // buffer goes as a PNG made for the hand-over
-                                // and dropped after it, not kept with the
-                                // pixels.
-                                Some((width, height, pixels)) => ffi::image_bytes(
-                                    &source.uri,
-                                    &nsh_core::image::rgba_png(width, height, pixels),
-                                ),
+                                // Hand straight RGBA pixels directly to the browser canvas
+                                // without uncompressed-PNG re-encoding inside WASM.
+                                Some((width, height, pixels)) => {
+                                    ffi::image_rgba(&source.uri, width, height, pixels)
+                                }
                                 None => ffi::image_bytes(&source.uri, data),
                             }
                         }
@@ -1844,6 +1842,42 @@ pub unsafe extern "C" fn nsh_file_drop(
 thread_local! {
     /// The files of the pick `nsh.js` is answering ([`nsh_picked_file`]).
     static PICKED: RefCell<Vec<nsh_core::picker::PickedFile>> = const { RefCell::new(Vec::new()) };
+    /// Virtual handle paths (`fs-dir:...` / `fs-file:...`) queued for `FileRequest`.
+    static FILE_REQUEST_PATHS: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Appends one picked handle/path string to the pending `FileRequest` answer.
+///
+/// # Safety
+///
+/// `ptr..ptr + len` is memory from [`nsh_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nsh_file_request_path(ptr: *const u8, len: usize) {
+    // SAFETY: guaranteed by the caller.
+    let path = unsafe { string(ptr, len) };
+    FILE_REQUEST_PATHS.with_borrow_mut(|paths| paths.push(std::path::PathBuf::from(path)));
+}
+
+/// Completes file request `request` with queued paths (`err_len == 0`) or an error string.
+///
+/// # Safety
+///
+/// When `err_len > 0`, `err_ptr..err_ptr + err_len` is memory from [`nsh_alloc`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nsh_file_request_done(
+    request: u32,
+    err_ptr: *const u8,
+    err_len: usize,
+) -> f64 {
+    let paths = FILE_REQUEST_PATHS.with_borrow_mut(std::mem::take);
+    let payload = if err_len > 0 {
+        // SAFETY: guaranteed by the caller when `err_len > 0`.
+        let err = unsafe { string(err_ptr, err_len) };
+        EventPayload::file_failed(request, err)
+    } else {
+        EventPayload::file_answer(request, paths)
+    };
+    send(|app| app.control.dispatch_event(ROOT_ID, EventKind::FileRequest, payload))
 }
 
 /// A file picked for the pick `nsh.js` is answering (`Picker.pickImages`,

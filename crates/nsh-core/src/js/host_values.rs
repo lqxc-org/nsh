@@ -61,15 +61,43 @@ fn scales<I: HostInput>(input: &I) -> ImageScales {
         .collect()
 }
 
-/// `"https://…"` or a bundled asset `{ url, size: { width, height }, scales }`.
+/// `"https://…"`, a bundled asset `{ url, size: { width, height }, scales }`,
+/// or an in-memory straight-RGBA buffer `{ width, height, rgba: Uint8Array, cacheKey? }`.
 impl HostValue for ImageSource {
-    fn decode<I: HostInput>(input: &I, _: &mut HostCx) -> Option<Self> {
+    fn decode<I: HostInput>(input: &I, cx: &mut HostCx) -> Option<Self> {
         if let Some(url) = input.as_string() {
             return (!url.is_empty()).then(|| ImageSource {
                 uri: url.into(),
                 size: None,
                 scales: ImageScales::NONE,
                 data: None,
+            });
+        }
+        if let Some(rgba_field) = input.field("rgba") {
+            let Some(bytes) = rgba_field.as_bytes() else {
+                cx.warn("Image src.rgba: expected a Uint8Array or ArrayBuffer");
+                return None;
+            };
+            let w = number(input, "width").map(|n| n.max(0.0) as u32)?;
+            let h = number(input, "height").map(|n| n.max(0.0) as u32)?;
+            let expected = u64::from(w) * u64::from(h) * 4;
+            if w == 0 || h == 0 || bytes.len() as u64 != expected {
+                cx.warn(format!(
+                    "Image src.rgba: expected {expected} bytes for {w}x{h}, got {}",
+                    bytes.len()
+                ));
+                return None;
+            }
+            let uri = input
+                .field("cacheKey")
+                .and_then(|k| k.as_string())
+                .filter(|k| !k.is_empty())
+                .unwrap_or_else(crate::image::rgba_key);
+            return Some(ImageSource {
+                uri: uri.into(),
+                size: Some(size(Points(w as f32), Points(h as f32))),
+                scales: ImageScales::NONE,
+                data: Some(crate::ImageData::from_rgba(w, h, bytes)),
             });
         }
         let url = input.field("url")?.as_string()?;
@@ -89,8 +117,18 @@ impl HostValue for ImageSource {
         })
     }
 
-    fn ts_type(_: &mut TsTypes) -> String {
-        "string | ImageAsset".into()
+    fn ts_type(types: &mut TsTypes) -> String {
+        types.declare("RgbaImageSource", |_| {
+            "/** Straight 8-bit RGBA pixels (`width * height * 4` bytes) rendered directly by `<Image>`. */\n\
+             export interface RgbaImageSource {\n  \
+             width: number;\n  \
+             height: number;\n  \
+             rgba: Uint8Array;\n  \
+             cacheKey?: string;\n\
+             }"
+            .into()
+        });
+        "string | ImageAsset | RgbaImageSource".into()
     }
 }
 

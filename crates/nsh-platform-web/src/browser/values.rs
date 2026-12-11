@@ -221,6 +221,9 @@ impl HostInput for Value {
             bytes.reserve_exact(units * 3);
         }
     }
+    fn as_bytes(&self) -> Option<Vec<u8>> {
+        self.read_bytes()
+    }
     fn field(&self, key: &str) -> Option<Self> {
         self.get(key).ok()
     }

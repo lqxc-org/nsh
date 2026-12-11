@@ -521,6 +521,10 @@ impl<'r, 'js> HostInput for Js<'r, 'js> {
         self.value.as_string().and_then(|s| s.to_string().ok())
     }
 
+    fn as_bytes(&self) -> Option<Vec<u8>> {
+        crate::web::js::buffer_source(self.value.ctx().as_raw().as_ptr(), self.value.as_raw())
+    }
+
     fn field(&self, key: &str) -> Option<Self> {
         let value: Value = self.value.as_object()?.get(key).ok()?;
         (!value.is_undefined()).then_some(Js::new(value, self.reads))

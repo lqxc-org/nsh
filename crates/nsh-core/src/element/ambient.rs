@@ -1791,6 +1791,32 @@ where
     tokio::spawn(future)
 }
 
+/// Runs a CPU-bound closure `f` off the UI turn across both Native and
+/// WebAssembly targets: on Native (`not(wasm32)`), schedules `f` onto the
+/// Tokio blocking pool via [`blocking`]; on `wasm32`, yields once to the
+/// single-threaded executor and runs `f`.
+pub async fn spawn_compute<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        blocking(f).await.expect("spawn_compute task panicked")
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut yielded = false;
+        std::future::poll_fn(|cx| {
+            if yielded {
+                std::task::Poll::Ready(())
+            } else {
+                yielded = true;
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+        })
+        .await;
+        f()
+    }
+}
+
 // --- Handles -----------------------------------------------------------------
 
 /// An animated value starting at `value` (TS: `createAnimatedValue`): bind

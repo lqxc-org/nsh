@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nsh_base::checkbox;
+use nsh_base::{CheckboxEvent, checkbox};
 use nsh_core::{EdgeInsets, MountBatch, MountItem, NodeId, Size, prelude::*};
 use nsh_engine::EngineConfig;
 use nsh_testing::Headless;
@@ -108,6 +108,41 @@ fn hit_slop_follows_a_binding_and_is_none_by_default() {
     assert_eq!(hit_slop(&seen, grows), expected);
     // A checkbox without `hitSlop` never gets one.
     assert_eq!(hit_slop(&seen, widen), EdgeInsets::default());
+}
+
+#[component]
+fn ModifierCheckbox() -> impl IntoElement {
+    let last = signal(String::new());
+    view()
+        .child(
+            checkbox()
+                .accessibility_label("Tile")
+                .on_press(move |e: &CheckboxEvent| {
+                    if let CheckboxEvent::Press(next, ev) = e {
+                        last.set(format!(
+                            "{next}:shift={}:ctrl={}:clicks={}",
+                            ev.modifiers.shift, ev.modifiers.ctrl, ev.clicks
+                        ));
+                    }
+                })
+                .child(text("Tile")),
+        )
+        .child(text(move || format!("mod:{}", last.get())))
+}
+
+#[test]
+fn checkbox_press_event_forwards_modifiers_and_clicks() {
+    let (mut app, _seen) = start::<ModifierCheckbox>();
+    let id = target(&app, "label:Tile");
+    let mut ev = nsh_core::PressEvent::default();
+    ev.modifiers.shift = true;
+    ev.modifiers.ctrl = true;
+    ev.clicks = 2;
+    app.engine()
+        .control()
+        .dispatch_event(id, nsh_core::EventKind::Press, nsh_core::EventPayload::Press(ev));
+    app.wait_for("text:mod:true:shift=true:ctrl=true:clicks=2")
+        .unwrap();
 }
 
 /// A required checkbox with an error line apart from it: the error shows

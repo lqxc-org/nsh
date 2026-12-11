@@ -30,6 +30,10 @@ pub trait HostInput: Sized {
     fn as_number(&self) -> Option<f64>;
     /// A string.
     fn as_string(&self) -> Option<String>;
+    /// Raw byte buffer (`Uint8Array` / `ArrayBuffer` / `ArrayBufferView`).
+    fn as_bytes(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// Field `key` of an object (`None`: not an object, or no such field).
     fn field(&self, key: &str) -> Option<Self>;
     /// The items of an array (empty for anything else).

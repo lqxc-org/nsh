@@ -65,6 +65,15 @@ unsafe extern "C" {
     fn js_submit(json: *const u8, len: usize);
     #[link_name = "image_bytes"]
     fn js_image_bytes(uri: *const u8, uri_len: usize, data: *const u8, data_len: usize);
+    #[link_name = "image_rgba"]
+    fn js_image_rgba(
+        uri: *const u8,
+        uri_len: usize,
+        width: u32,
+        height: u32,
+        data: *const u8,
+        data_len: usize,
+    );
     #[link_name = "release_image"]
     fn js_release_image(uri: *const u8, uri_len: usize);
     #[link_name = "request_frame"]
@@ -301,6 +310,23 @@ pub(crate) fn submit(json: &str) {
 pub(crate) fn image_bytes(uri: &str, data: &[u8]) {
     // SAFETY: the slices are valid for the call; JS copies them.
     unsafe { js_image_bytes(uri.as_ptr(), uri.len(), data.as_ptr(), data.len()) }
+}
+
+/// Gives the page a straight 8-bit RGBA pixel buffer (`width * height * 4`
+/// bytes) for `uri`, painted directly onto a browser canvas without WASM PNG
+/// encoding.
+pub(crate) fn image_rgba(uri: &str, width: u32, height: u32, pixels: &[u8]) {
+    // SAFETY: the slices are valid for the call; JS copies them.
+    unsafe {
+        js_image_rgba(
+            uri.as_ptr(),
+            uri.len(),
+            width,
+            height,
+            pixels.as_ptr(),
+            pixels.len(),
+        )
+    }
 }
 
 /// The page may forget (revoke) the blob URL of the in-memory image `uri`.

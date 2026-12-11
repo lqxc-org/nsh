@@ -95,7 +95,7 @@ impl ImageData {
     /// # Panics
     ///
     /// When `pixels` is not `width * height * 4` bytes long, or a side is 0.
-    pub(crate) fn from_rgba(
+    pub fn from_rgba(
         width: u32,
         height: u32,
         pixels: impl AsRef<[u8]> + Send + Sync + 'static,

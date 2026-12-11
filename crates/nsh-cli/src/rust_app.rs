@@ -555,6 +555,13 @@ fn rust_runner_web_view(platform: Platform, may: impl FnOnce() -> bool) -> Vec<&
         Platform::Windows => "nsh-platform-windows/webview",
         _ => return Vec::new(),
     };
+    if *MANIFEST_WEB_VIEW
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        == Some(false)
+    {
+        return Vec::new();
+    }
     let chosen = RUNNER_FEATURES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -565,6 +572,16 @@ fn rust_runner_web_view(platform: Platform, may: impl FnOnce() -> bool) -> Vec<&
     } else {
         Vec::new()
     }
+}
+
+/// Explicit `"webview": true | false` from `nsh.json` (`None` when omitted).
+static MANIFEST_WEB_VIEW: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+/// Records `nsh.json`'s `"webview"` boolean override, if present.
+pub(crate) fn set_manifest_web_view(webview: Option<bool>) {
+    *MANIFEST_WEB_VIEW
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = webview;
 }
 
 /// Whether `nsh run`'s bundle may make a web view, as its development
@@ -605,10 +622,16 @@ pub(crate) fn set_dev_bundle_web_view(may: bool) {
 /// (`can`, [`crate::runtime::linux_web_views`]). An app that makes none
 /// builds no WebKitGTK.
 fn dev_host_web_view(may: impl FnOnce() -> bool, can: impl FnOnce() -> bool) -> Vec<&'static str> {
+    let manifest = *MANIFEST_WEB_VIEW
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let bundle = *DEV_BUNDLE_WEB_VIEW
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let wanted = bundle.unwrap_or(true) || may();
+    let wanted = match manifest {
+        Some(explicit) => explicit,
+        None => bundle.unwrap_or(true) || may(),
+    };
     if wanted && can() {
         DEV_HOST_WITHOUT_WEB_VIEW.store(false, std::sync::atomic::Ordering::Relaxed);
         vec!["--features", "nsh-platform-linux/webview"]
@@ -7123,6 +7146,12 @@ mod tests {
         assert_eq!(super::dev_host_web_view(|| false, || true), on);
         // The machine cannot build them.
         assert!(super::dev_host_web_view(|| true, || false).is_empty());
+        // Manifest `"webview": false` explicitly omits webview even when bundle is None or code spells WebView.
+        super::set_manifest_web_view(Some(false));
+        set(None);
+        assert!(super::dev_host_web_view(|| true, || true).is_empty());
+        assert!(super::rust_runner_web_view(crate::runtime::Platform::Linux, || true).is_empty());
+        super::set_manifest_web_view(None);
         set(None);
     }
 

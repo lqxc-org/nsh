@@ -1849,6 +1849,26 @@ class Player {
           if (old && old !== url) this.forgetInlineUrl(old);
           if (text !== null) this.svgTexts.set(url, text);
         },
+        image_rgba: (up, ul, width, height, dp, dl) => {
+          const uri = this.str(up, ul);
+          const old = this.inlineImages.get(uri);
+          const pixels = new Uint8ClampedArray(this.bytes(dp, dl));
+          let url = "";
+          if (typeof document !== "undefined" && width > 0 && height > 0 && pixels.length === width * height * 4) {
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.putImageData(new ImageData(pixels, width, height), 0, 0);
+              url = canvas.toDataURL("image/webp", 0.92);
+            }
+          }
+          if (url) {
+            this.inlineImages.set(uri, url);
+            if (old && old !== url) this.forgetInlineUrl(old);
+          }
+        },
         release_image: (p, l) => {
           const uri = this.str(p, l);
           const url = this.inlineImages.get(uri);
@@ -9721,6 +9741,8 @@ class Player {
       case "renderCanvas": this.renderCanvas(...args); break;
       case "pickImages": this.pickImages(args[0], args[1], args[2], args[3], args[4]); break;
       case "pickFiles": this.pickFiles(args[0], args[1], args[2], args[3]); break;
+      case "openFileDialog": this.openFileDialog(args[0], args[1], args[2], args[3]); break;
+      case "fileRequestUnsupported": this.finishFileRequest(args[0], [], "not supported on web"); break;
       case "hostCall": this.hostCall(args[0], args[1], args[2]); break;
       case "hostPost": this.hostPost(args[0], args[1]); break;
       // `ref.command(name, args)` of a registered native component.
@@ -10442,7 +10464,8 @@ class Player {
       answered = true;
       input.remove();
       const picked = [];
-      for (const file of files.slice(0, limit)) {
+      const selected = limit > 0 ? files.slice(0, limit) : files;
+      for (const file of selected) {
         try {
           picked.push(await this.preparePicked(file, maxDimension, quality, current));
         } catch {
@@ -10483,7 +10506,8 @@ class Player {
       answered = true;
       input.remove();
       const picked = [];
-      for (const file of files.slice(0, limit)) {
+      const selected = limit > 0 ? files.slice(0, limit) : files;
+      for (const file of selected) {
         if (file.size > maxBytes) {
           console.warn(`nsh: the picked ${file.name} is not read: larger than ${maxBytes} bytes`);
           picked.push({ name: file.name, type: file.type, bytes: null, size: file.size, lastModified: file.lastModified });
@@ -10518,6 +10542,67 @@ class Player {
     input.addEventListener("cancel", () => answer([]));
     this.root.append(input);
     input.click();
+  }
+
+  finishFileRequest(request, paths, errorMessage) {
+    this.call((w) => {
+      for (const p of paths) {
+        this.withStrings([p], (pp, pl) => w.nsh_file_request_path?.(pp, pl));
+      }
+      if (errorMessage) {
+        return this.withStrings([errorMessage], (ep, el) => w.nsh_file_request_done?.(request, ep, el) ?? -1);
+      }
+      return w.nsh_file_request_done?.(request, 0, 0) ?? -1;
+    });
+  }
+
+  async openFileDialog(request, kind, multiple, accept) {
+    const app = this.app;
+    const handles = (globalThis.__nshFsHandles ??= new Map());
+    const nextSeq = () => {
+      globalThis.__nshFsHandleSeq = (globalThis.__nshFsHandleSeq ?? 0) + 1;
+      return globalThis.__nshFsHandleSeq;
+    };
+    const missingMsg = "Web folder & in-place EXIF/XMP editing requires a browser with the File System Access API (Chromium / Chrome / Edge)";
+    try {
+      if (kind === "folders") {
+        if (typeof globalThis.showDirectoryPicker !== "function") {
+          if (app === this.app) this.finishFileRequest(request, [], missingMsg);
+          return;
+        }
+        const dirHandle = await globalThis.showDirectoryPicker({ mode: "readwrite" });
+        const key = `fs-dir:${nextSeq()}/${dirHandle.name || "folder"}`;
+        handles.set(key, dirHandle);
+        if (app === this.app) this.finishFileRequest(request, [key], "");
+        return;
+      }
+      if (typeof globalThis.showOpenFilePicker !== "function") {
+        if (app === this.app) this.finishFileRequest(request, [], missingMsg);
+        return;
+      }
+      const opts = { multiple: Boolean(multiple) };
+      if (accept) {
+        const exts = accept.split(",").map((s) => s.trim()).filter((s) => s.startsWith("."));
+        if (exts.length) {
+          opts.types = [{ description: "Files", accept: { "application/octet-stream": exts } }];
+        }
+      }
+      const picked = await globalThis.showOpenFilePicker(opts);
+      const keys = [];
+      for (const fileHandle of picked) {
+        const key = `fs-file:${nextSeq()}/${fileHandle.name || "file"}`;
+        handles.set(key, fileHandle);
+        keys.push(key);
+      }
+      if (app === this.app) this.finishFileRequest(request, keys, "");
+    } catch (err) {
+      if (app !== this.app) return;
+      if (err && (err.name === "AbortError" || err.code === 20)) {
+        this.finishFileRequest(request, [], "");
+      } else {
+        this.finishFileRequest(request, [], String(err?.message || err || "File picker failed"));
+      }
+    }
   }
 
   /** Gives picked file `p`'s bytes to the engine (`give`) and lets them go
@@ -11381,7 +11466,12 @@ class Player {
       this.fieldClicked(e);
       this.clickPress(e);
     });
-    window.addEventListener("pointermove", (e) => this.pointerMove(e), { passive: false });
+    window.addEventListener("pointermove", (e) => {
+      if ((this.hoverButtons !== 0 || this.pointers.size > 0) && !(typeof Node !== "undefined" && e.target instanceof Node && this.root.contains(e.target))) {
+        this.mouseMoved(e);
+      }
+      this.pointerMove(e);
+    }, { passive: false });
     window.addEventListener("pointerup", (e) => this.pointerUp(e, false));
     window.addEventListener("pointercancel", (e) => this.pointerUp(e, true));
     window.addEventListener("blur", () => {
@@ -13106,6 +13196,9 @@ class Player {
       mode: null,
     };
     this.pointers.set(e.pointerId, p);
+    try {
+      this.root.setPointerCapture?.(e.pointerId);
+    } catch {}
     // A touch on a view still gliding stops it, as a decelerating scroll
     // view stops under the finger on iOS and Android.
     if (p.scroll) this.stopPanGlide(p.scroll);
@@ -13486,6 +13579,9 @@ class Player {
     if (!p) return;
     if (p.mode === "bar") {
       this.pointers.delete(e.pointerId);
+      try {
+        if (this.root.hasPointerCapture?.(e.pointerId)) this.root.releasePointerCapture(e.pointerId);
+      } catch {}
       this.releaseBar(p.scroll);
       return;
     }
@@ -13493,6 +13589,9 @@ class Player {
     p.pressure = 0;
     if (p.touchPath.length) this.touchEvent(cancelled ? 3 : 2, e.pointerId);
     this.pointers.delete(e.pointerId);
+    try {
+      if (this.root.hasPointerCapture?.(e.pointerId)) this.root.releasePointerCapture(e.pointerId);
+    } catch {}
     if (this.twoFinger) {
       this.endTwoFinger();
       return;

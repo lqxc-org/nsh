@@ -180,7 +180,7 @@ impl PickRequest {
 #[non_exhaustive]
 pub struct FilePickRequest {
     /// At most this many files (1 for a single pick), never more than
-    /// [`MAX_PICKED`].
+    /// [`MAX_PICKED`] unless [`Self::unlimited`] is set.
     pub limit: u32,
     /// The file types offered, the first chosen; none: any file. iOS,
     /// Android and the web take one list of all their extensions. A filter
@@ -189,8 +189,15 @@ pub struct FilePickRequest {
     pub filters: Vec<FileFilter>,
     /// The largest file read, in bytes: a larger one answers with its name
     /// and size only ([`PickedStatus::TooLarge`]). `None`:
-    /// [`MAX_PICKED_FILE_BYTES`], which also caps a larger one.
+    /// [`MAX_PICKED_FILE_BYTES`], which also caps a larger one unless
+    /// [`Self::unlimited`] is set.
     pub max_size: Option<u64>,
+    /// Keep the full path or virtual handle identifier on [`PickedFile::name`]
+    /// instead of stripping directory components in [`finish_files`].
+    pub preserve_paths: bool,
+    /// Lift [`MAX_PICKED`] and [`MAX_PICKED_FILE_BYTES`] caps for lazy
+    /// directory / >100-photo workflows.
+    pub unlimited: bool,
 }
 
 impl Default for FilePickRequest {
@@ -207,7 +214,22 @@ impl FilePickRequest {
             limit: PickRequest::new(multiple, limit).limit,
             filters: Vec::new(),
             max_size: None,
+            preserve_paths: false,
+            unlimited: false,
         }
+    }
+
+    /// Preserves full file paths or handle identifiers in [`finish_files`].
+    pub fn preserve_paths(mut self, preserve: bool) -> Self {
+        self.preserve_paths = preserve;
+        self
+    }
+
+    /// Lifts the 100-file ([`MAX_PICKED`]) and 512 MiB
+    /// ([`MAX_PICKED_FILE_BYTES`]) caps for lazy handle/path workflows.
+    pub fn unbounded(mut self) -> Self {
+        self.unlimited = true;
+        self
     }
 
     /// Reads files of at most `bytes` bytes; a larger one answers with its
@@ -218,8 +240,11 @@ impl FilePickRequest {
     }
 
     /// The largest file read, in bytes: [`Self::max_size`], at most
-    /// [`MAX_PICKED_FILE_BYTES`].
+    /// [`MAX_PICKED_FILE_BYTES`] unless [`Self::unlimited`] is set.
     pub fn size_limit(&self) -> u64 {
+        if self.unlimited {
+            return self.max_size.unwrap_or(u64::MAX);
+        }
         self.max_size
             .map_or(MAX_PICKED_FILE_BYTES, |max| max.min(MAX_PICKED_FILE_BYTES))
     }
@@ -232,7 +257,7 @@ impl FilePickRequest {
 
     /// Whether the user may pick several.
     pub fn multiple(&self) -> bool {
-        self.limit > 1
+        self.unlimited || self.limit > 1
     }
 
     /// The open dialog that shows this request on a desktop.
@@ -583,7 +608,9 @@ pub fn finish(request: &PickRequest, mut files: Vec<PickedFile>) -> Vec<PickedFi
 /// platform that could not tell its size before) keeps only its name and
 /// size ([`PickedStatus::TooLarge`]).
 pub fn finish_files(request: &FilePickRequest, mut files: Vec<PickedFile>) -> Vec<PickedFile> {
-    files.truncate(request.limit.max(1) as usize);
+    if !request.unlimited {
+        files.truncate(request.limit.max(1) as usize);
+    }
     let limit = request.size_limit();
     for file in &mut files {
         if file.status == PickedStatus::Read {
@@ -597,7 +624,9 @@ pub fn finish_files(request: &FilePickRequest, mut files: Vec<PickedFile>) -> Ve
                 file.data = ImageData::default();
             }
         }
-        if let Some(name) = file.name.rsplit(['/', '\\']).next() {
+        if !request.preserve_paths
+            && let Some(name) = file.name.rsplit(['/', '\\']).next()
+        {
             file.name = name.to_owned();
         }
         if file.name.is_empty() {
@@ -1097,5 +1126,24 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "notes");
         assert_eq!(files[0].mime, "application/octet-stream");
+    }
+
+    #[test]
+    fn unbounded_and_path_preserving_requests_keep_more_than_100_full_paths() {
+        let request = FilePickRequest::new(true, 0)
+            .unbounded()
+            .preserve_paths(true);
+        assert!(request.multiple());
+        assert_eq!(request.size_limit(), u64::MAX);
+        let input: Vec<PickedFile> = (0..150)
+            .map(|i| PickedFile {
+                name: format!("/photos/roll/img_{i:04}.jpg"),
+                data: ImageData::new(vec![0xff, 0xd8]),
+                ..PickedFile::default()
+            })
+            .collect();
+        let out = finish_files(&request, input);
+        assert_eq!(out.len(), 150);
+        assert_eq!(out[149].name, "/photos/roll/img_0149.jpg");
     }
 }

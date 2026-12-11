@@ -58,8 +58,11 @@ pub const PER_HOST: usize = 4;
 /// Reads waiting at most: past it, the lowest priority is turned away.
 pub const MAX_QUEUED: usize = 512;
 
-/// The largest response or file read.
+/// The largest HTTP response read.
 pub const MAX_BYTES: u64 = 64 << 20;
+
+/// The largest local disk file read (2 GiB for large local TIFF / photo assets).
+pub const MAX_LOCAL_FILE_BYTES: u64 = 2 << 30;
 
 /// How long a request may take, start to end.
 pub const TIMEOUT: Duration = Duration::from_secs(60);
@@ -923,11 +926,11 @@ fn read_file(
     }
     .map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    file.take(MAX_LOCAL_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(format!("larger than {MAX_BYTES} bytes"));
+    if bytes.len() as u64 > MAX_LOCAL_FILE_BYTES {
+        return Err(format!("larger than {MAX_LOCAL_FILE_BYTES} bytes"));
     }
     Ok(bytes.into())
 }

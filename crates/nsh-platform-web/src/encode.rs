@@ -2080,11 +2080,43 @@ fn encode_command(out: &mut Out, id: u32, command: &Command) {
                 .num(id)
                 .str("pickFiles")
                 .num(*request)
-                .num(asked.limit)
+                .num(if asked.unlimited { 0 } else { asked.limit })
                 .str(&accept)
                 .num(asked.size_limit() as f64)
                 .end();
         }
+        Command::FileRequest {
+            id: request,
+            request: asked,
+        } => match &**asked {
+            nsh_core::file_dialog::FileRequest::OpenDialog(dialog) => {
+                let kind = match (dialog.picks_files(), dialog.picks_folders()) {
+                    (false, true) => "folders",
+                    (true, true) => "both",
+                    _ => "files",
+                };
+                let accept = nsh_core::file_dialog::extensions(&dialog.filters)
+                    .iter()
+                    .map(|extension| format!(".{extension}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                out.item("cmd")
+                    .num(id)
+                    .str("openFileDialog")
+                    .num(*request)
+                    .str(kind)
+                    .bool(dialog.multiple)
+                    .str(&accept)
+                    .end();
+            }
+            _ => {
+                out.item("cmd")
+                    .num(id)
+                    .str("fileRequestUnsupported")
+                    .num(*request)
+                    .end();
+            }
+        },
         // The id is written whole (`num` rounds); the page answers with
         // `onHost` `{ type: "reply" }` (`nsh.js` `hostCall`).
         Command::HostCall {

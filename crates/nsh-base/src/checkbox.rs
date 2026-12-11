@@ -1,7 +1,9 @@
 //! `Checkbox`: a checked / unchecked / indeterminate control with no look
 //! of its own.
 
-use nsh_core::{AccessibilityState, Checked, element::Style, prelude::*};
+use nsh_core::{
+    AccessibilityState, Checked, EventKind, EventPayload, PressEvent, element::Style, prelude::*,
+};
 
 use crate::terminal::{checkbox_mark, is_terminal, mark_view};
 
@@ -74,6 +76,11 @@ pub enum CheckboxEvent {
     /// from checked.
     #[args(checked)]
     Change(bool),
+    /// The checkbox was pressed, forwarding both the requested `checked`
+    /// state and the [`PressEvent`] (`modifiers.shift`, `modifiers.control`,
+    /// `modifiers.platform`, `clicks`) for range and multi-selection UIs.
+    #[args(checked, event)]
+    Press(bool, PressEvent),
 }
 
 /// A control that is checked, unchecked or indeterminate (an option, an
@@ -118,9 +125,14 @@ pub fn Checkbox(props: CheckboxProps, cx: Scope<CheckboxEvent>) -> impl IntoElem
         .checked_style(props.checked_style)
         .indeterminate_style(props.indeterminate_style)
         .hit_slop(props.hit_slop)
-        .on_press(move |_: &()| {
+        .on(EventKind::Press, move |payload: &EventPayload| {
+            let press = match payload {
+                EventPayload::Press(e) => *e,
+                _ => PressEvent::default(),
+            };
             let next = indeterminate.get_untracked() || !checked.get_untracked();
-            cx.emit(CheckboxEvent::Change(next))
+            cx.emit(CheckboxEvent::Press(next, press));
+            cx.emit(CheckboxEvent::Change(next));
         })
         .when(terminal, |v| v.flex_row())
         .child(match terminal {

@@ -325,6 +325,10 @@ pub(crate) struct AppConfig {
     /// ([`activity_types`]), which the release runners read.
     #[serde(default)]
     pub(crate) handoff: bool,
+    /// Explicit WebView opt-in / opt-out (`"webview": false` omits
+    /// `nsh-platform-linux/webview` / `webkitgtk-6.0` on Linux and Windows).
+    #[serde(default)]
+    pub(crate) webview: Option<bool>,
     /// Native features a package always includes (`"features": ["plot"]`),
     /// which nothing in the bundle shows it uses: what its Rust code or a
     /// computed import needs (`native_features`).
